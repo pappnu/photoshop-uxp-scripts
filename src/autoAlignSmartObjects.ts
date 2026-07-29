@@ -16,16 +16,21 @@ interface SmartObjectMore {
 
 try {
   function isSmartObjectMore(
-    value: object
+    value: object,
   ): value is { smartObjectMore: SmartObjectMore } {
     return "smartObjectMore" in value;
+  }
+
+  async function convertToSmartObject(layer: Layer) {
+    app.activeDocument.activeLayers = [layer];
+    await action.batchPlay([{ _obj: "newPlacedLayer" }], {});
   }
 
   async function deleteGroupAndContents(layer: Layer) {
     app.activeDocument.activeLayers = [layer];
     await action.batchPlay(
       [{ _obj: "delete", _target: [{ _enum: "ordinal", _ref: "layer" }] }],
-      {}
+      {},
     );
   }
 
@@ -39,13 +44,13 @@ try {
           layerLocking: { _obj: "layerLocking", protectNone: true },
         },
       ],
-      {}
+      {},
     );
   }
 
   async function freeTransform(
     layer: Layer,
-    { width = 0, height = 0, horizontal = 0, vertical = 0 }
+    { width = 0, height = 0, horizontal = 0, vertical = 0 },
   ) {
     app.activeDocument.activeLayers = [layer];
     const command = {
@@ -85,26 +90,26 @@ try {
 
     if (!isSmartObjectMore(result))
       throw new Error(
-        `Couldn't get 'smartObjectMore' block from layer '${layer.name}'`
+        `Couldn't get 'smartObjectMore' block from layer '${layer.name}'`,
       );
 
     return result.smartObjectMore.size;
   }
 
   async function autoAlignSmartObjects(doc: Document, layers: Layer[]) {
-    const layersThatCanBeAlignedAsIs: Layer[] = [];
-    const smartObjs: Layer[] = [];
+    const sourceLayers: Layer[] = [];
     const lockedSmartObjs: Layer[] = [];
 
     const unsupportedLayers: Layer[] = [];
 
     for (const layer of layers) {
-      if (layer.kind === constants.LayerKind.SMARTOBJECT) {
+      if (
+        layer.kind === constants.LayerKind.SMARTOBJECT ||
+        layer.kind === constants.LayerKind.NORMAL
+      ) {
         if (layer.locked) lockedSmartObjs.push(layer);
-        else smartObjs.push(layer);
-      } else if (layer.kind === constants.LayerKind.NORMAL)
-        layersThatCanBeAlignedAsIs.push(layer);
-      else unsupportedLayers.push(layer);
+        else sourceLayers.push(layer);
+      } else unsupportedLayers.push(layer);
     }
 
     if (unsupportedLayers.length > 0) {
@@ -112,7 +117,7 @@ try {
         .map((layer) => `${layer.id} - ${layer.name}`)
         .join("\n");
       app.showAlert(
-        `The following layers aren't supported and will be ignored:\n${layerList}`
+        `The following layers aren't supported and will be ignored:\n${layerList}`,
       );
     }
 
@@ -120,51 +125,59 @@ try {
     if (!wGroup) throw new Error("Failed to create work group");
     const workGroup = wGroup;
 
-    const rasterizedSmartObjs: Layer[] = [];
+    const rasterizedLayers: Layer[] = [];
     const lockedRasterizedSmartObjs: Layer[] = [];
 
     try {
       async function copyToWorkGroup(layer: Layer): Promise<Layer> {
         const lyr = await layer.duplicate(
           workGroup,
-          constants.ElementPlacement.PLACEINSIDE
+          constants.ElementPlacement.PLACEINSIDE,
         );
-        if (!lyr) throw new Error(`Failed to copy layer '${layer.name}' to work group`);
-        return lyr
+        if (!lyr)
+          throw new Error(`Failed to copy layer '${layer.name}' to work group`);
+        return lyr;
       }
 
-      async function rasterizeLayer(layer: Layer) {
-        layer.allLocked = false;
-        await layer.rasterize(constants.RasterizeType.ENTIRELAYER);
-        layer.allLocked = true;
+      async function rasterizeIfSmart(layer: Layer) {
+        if (layer.kind === constants.LayerKind.SMARTOBJECT) {
+          layer.rasterize(constants.RasterizeType.ENTIRELAYER);
+        }
       }
 
-      for (const smartObj of smartObjs) {
-        const smartCopy = await copyToWorkGroup(smartObj);
-        const nativeSize = await getNativeSizeOfSmartObject(smartCopy);
-        await freeTransform(smartCopy, {
-          width: (nativeSize.width / smartCopy.bounds.width) * 100,
-          height: (nativeSize.height / smartCopy.bounds.height) * 100,
-        });
-        rasterizedSmartObjs.push(smartCopy);
+      async function rasterizeLockedIfSmart(layer: Layer) {
+        if (layer.kind === constants.LayerKind.SMARTOBJECT) {
+          layer.allLocked = false;
+          await layer.rasterize(constants.RasterizeType.ENTIRELAYER);
+          layer.allLocked = true;
+        }
+      }
+
+      for (const sourceLayer of sourceLayers) {
+        const duplicate = await copyToWorkGroup(sourceLayer);
+
+        if (duplicate.kind === constants.LayerKind.SMARTOBJECT) {
+          const nativeSize = await getNativeSizeOfSmartObject(duplicate);
+          await freeTransform(duplicate, {
+            width: (nativeSize.width / duplicate.bounds.width) * 100,
+            height: (nativeSize.height / duplicate.bounds.height) * 100,
+          });
+        }
+
+        rasterizedLayers.push(duplicate);
       }
       for (const lockedLayer of lockedSmartObjs) {
         lockedRasterizedSmartObjs.push(await copyToWorkGroup(lockedLayer));
       }
 
-      const toRasterize = rasterizedSmartObjs.map((layer) =>
-        layer.rasterize(constants.RasterizeType.ENTIRELAYER)
-      );
+      const rasterizeJobs = rasterizedLayers.map(rasterizeIfSmart);
       for (const layer of lockedRasterizedSmartObjs) {
-        toRasterize.push(rasterizeLayer(layer));
+        rasterizeJobs.push(rasterizeLockedIfSmart(layer));
       }
 
-      await Promise.all(toRasterize);
+      await Promise.all(rasterizeJobs);
 
-      doc.activeLayers = layersThatCanBeAlignedAsIs.concat(
-        rasterizedSmartObjs,
-        lockedRasterizedSmartObjs
-      );
+      doc.activeLayers = rasterizedLayers.concat(lockedRasterizedSmartObjs);
 
       await action.batchPlay(
         [
@@ -178,12 +191,12 @@ try {
             vignette: false,
           },
         ],
-        {}
+        {},
       );
 
-      for (let i = 0; i < smartObjs.length; i++) {
-        const smartObj = smartObjs[i];
-        const alignedLayer = rasterizedSmartObjs[i];
+      for (let i = 0; i < sourceLayers.length; i++) {
+        const smartObj = sourceLayers[i];
+        const alignedLayer = rasterizedLayers[i];
         const smartBounds = smartObj.bounds;
         const alignedBounds = alignedLayer.bounds;
         await freeTransform(smartObj, {
@@ -201,7 +214,7 @@ try {
       }
     } finally {
       const operations: Promise<void>[] = lockedRasterizedSmartObjs.map(
-        (layer) => unlockLayer(layer)
+        (layer) => unlockLayer(layer),
       );
       await Promise.all(operations);
       await deleteGroupAndContents(workGroup);
@@ -214,12 +227,14 @@ try {
     async () => {
       await autoAlignSmartObjects(
         app.activeDocument,
-        app.activeDocument.activeLayers
+        app.activeDocument.activeLayers,
       );
     },
-    { commandName: "Auto Align Smart Objects" }
+    { commandName: "Auto Align Smart Objects" },
   );
 } catch (error) {
-  navigator.clipboard.writeText(`${error}\n${error && typeof error === "object" && "stack" in error ? error.stack : ""}`);
+  navigator.clipboard.writeText(
+    `${error}\n${error && typeof error === "object" && "stack" in error ? error.stack : ""}`,
+  );
   app.showAlert(`${error}\nSee system clipboard for possibly more details.`);
 }
