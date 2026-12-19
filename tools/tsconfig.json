@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "types": ["node"],
-    "typeRoots": ["./node_modules/@types"],
+    "typeRoots": ["../node_modules/@types"],
     "noEmit": true,
     "target": "esnext",
     "module": "nodenext",
@@ -9,5 +9,5 @@
     //"erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["tools/**/*"]
+  "include": ["./**/*"]
 }

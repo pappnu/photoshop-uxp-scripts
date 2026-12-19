@@ -1,13 +1,14 @@
 {
   "type": "module",
   "scripts": {
-    "build": "tsc && node --experimental-transform-types tools/build.ts",
+    "build": "tsc --noEmit && rolldown -c tools/rolldown.config.ts && node tools/build.ts",
     "type-check": "tsc --noEmit && tsc --project tsconfig.tools.json --noEmit"
   },
   "devDependencies": {
-    "@types/node": "^25.9.1",
-    "@types/photoshop": "^25.0.4",
-    "prettier": "^3.8.3",
-    "typescript": "^6.0.3"
+    "@types/node": "^26.6.12",
+    "@types/photoshop": "^27.11.0",
+    "prettier": "^3.10.3",
+    "rolldown": "^1.5.1",
+    "typescript": "^7.1.2"
   }
 }

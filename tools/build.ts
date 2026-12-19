@@ -2,7 +2,7 @@ import { readdir, readFile, rename, rm, writeFile } from "fs/promises";
 import { format, parse } from "path";
 
 const distPath = "dist/";
-const awaitInjectionLocator = /\sphotoshop_[0-9]+.core.executeAsModal\(/g;
+const awaitInjectionLocator = /photoshop(?:_[0-9]+)?\.core\.executeAsModal\(/g;
 
 async function fixUXPScript(path: string) {
   const content = await readFile(path, "utf-8");
@@ -11,7 +11,7 @@ async function fixUXPScript(path: string) {
     const lastIndex = content.lastIndexOf(matches[matches.length - 1]);
     await writeFile(
       path,
-      content.slice(0, lastIndex) + " await" + content.slice(lastIndex)
+      content.slice(0, lastIndex) + "await " + content.slice(lastIndex)
     );
   }
   await rename(path, format({ ...parse(path), base: "", ext: ".psjs" }));

@@ -2,6 +2,7 @@
 import { app, constants, action, core } from "photoshop";
 import { type Document } from "photoshop/dom/Document";
 import { type Layer } from "photoshop/dom/Layer";
+import { setActiveLayers } from "./utils/accessors";
 
 interface SizeState {
   _obj: string;
@@ -15,6 +16,14 @@ interface SmartObjectMore {
 }
 
 try {
+  function getActiveDoc(): Document {
+    const doc = app.activeDocument;
+    if (!doc) {
+      throw new Error("Couldn't get active document");
+    }
+    return doc;
+  }
+
   function isSmartObjectMore(
     value: object,
   ): value is { smartObjectMore: SmartObjectMore } {
@@ -22,12 +31,12 @@ try {
   }
 
   async function convertToSmartObject(layer: Layer) {
-    app.activeDocument.activeLayers = [layer];
+    setActiveLayers(getActiveDoc(), [layer]);
     await action.batchPlay([{ _obj: "newPlacedLayer" }], {});
   }
 
   async function deleteGroupAndContents(layer: Layer) {
-    app.activeDocument.activeLayers = [layer];
+    setActiveLayers(getActiveDoc(), [layer]);
     await action.batchPlay(
       [{ _obj: "delete", _target: [{ _enum: "ordinal", _ref: "layer" }] }],
       {},
@@ -35,7 +44,7 @@ try {
   }
 
   async function unlockLayer(layer: Layer) {
-    app.activeDocument.activeLayers = [layer];
+    setActiveLayers(getActiveDoc(), [layer]);
     await action.batchPlay(
       [
         {
@@ -52,7 +61,7 @@ try {
     layer: Layer,
     { width = 0, height = 0, horizontal = 0, vertical = 0 },
   ) {
-    app.activeDocument.activeLayers = [layer];
+    setActiveLayers(getActiveDoc(), [layer]);
     const command = {
       _obj: "transform",
       freeTransformCenterState: {
@@ -76,7 +85,7 @@ try {
   }
 
   async function getNativeSizeOfSmartObject(layer: Layer): Promise<SizeState> {
-    app.activeDocument.activeLayers = [layer];
+    setActiveLayers(getActiveDoc(), [layer]);
     const command = {
       _obj: "get",
       _target: {
@@ -177,7 +186,7 @@ try {
 
       await Promise.all(rasterizeJobs);
 
-      doc.activeLayers = rasterizedLayers.concat(lockedRasterizedSmartObjs);
+      setActiveLayers(doc, rasterizedLayers.concat(lockedRasterizedSmartObjs));
 
       await action.batchPlay(
         [
@@ -225,10 +234,8 @@ try {
   // CommonJS with top level await
   core.executeAsModal(
     async () => {
-      await autoAlignSmartObjects(
-        app.activeDocument,
-        app.activeDocument.activeLayers,
-      );
+      const doc = getActiveDoc();
+      await autoAlignSmartObjects(doc, doc.activeLayers);
     },
     { commandName: "Auto Align Smart Objects" },
   );
